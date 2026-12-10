@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import type { Track } from '../data/musicData'
 
 let supabaseUrl = import.meta.env.VITE_SUPABASE_URL || ''
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
@@ -503,5 +504,158 @@ export const removeTrackFromUserPlaylist = async (
   }
 
   return playlist
+}
+
+// ======== SONGS CATALOG (SUPABASE STORAGE + TABEL songs) ========
+// Mengunggah file audio/cover ke bucket 'songs' dan menyimpan metadata
+// ke tabel public.songs. Dengan ini lagu kustom dapat diputar oleh semua
+// pengguna, bukan hanya browser pengunggahnya.
+const SONGS_BUCKET = 'songs'
+
+/* Bersihkan nama file agar aman sebagai path Storage */
+const buildStoragePath = (folder: 'audio' | 'covers', file: File): string => {
+  const safeName = file.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-')
+  return `${folder}/${Date.now()}-${safeName}`
+}
+
+/* Ambil path relatif dari public URL bucket 'songs' (untuk hapus file) */
+const extractStoragePath = (url?: string): string | null => {
+  if (!url) return null
+  const marker = `/storage/v1/object/public/${SONGS_BUCKET}/`
+  const idx = url.indexOf(marker)
+  if (idx === -1) return null
+  return decodeURIComponent(url.slice(idx + marker.length))
+}
+
+/**
+ * Unggah satu file (audio/cover) ke bucket 'songs' lalu kembalikan public URL.
+ * cacheControl 1 tahun agar browser meng-cache dan menghemat egress.
+ */
+export const uploadSongAsset = async (
+  file: File,
+  folder: 'audio' | 'covers'
+): Promise<string | null> => {
+  if (USE_DEMO_AUTH) return null
+
+  try {
+    const path = buildStoragePath(folder, file)
+    const { error } = await supabase.storage
+      .from(SONGS_BUCKET)
+      .upload(path, file, { cacheControl: '31536000', upsert: false })
+
+    if (error) {
+      console.warn('⚠️ [Supabase Storage Upload Notice]:', error.message)
+      return null
+    }
+
+    const { data } = supabase.storage.from(SONGS_BUCKET).getPublicUrl(path)
+    return data.publicUrl || null
+  } catch (err) {
+    console.error('Error uploading asset to Supabase Storage:', err)
+    return null
+  }
+}
+
+/**
+ * Simpan metadata lagu kustom ke tabel public.songs agar terlihat semua user.
+ */
+export const insertSong = async (track: Track, userId?: string): Promise<boolean> => {
+  if (USE_DEMO_AUTH) return false
+
+  try {
+    const { error } = await supabase.from('songs').insert([
+      {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        duration: track.duration,
+        mood: track.mood,
+        genre: track.genre,
+        cover_url: track.cover,
+        audio_url: track.audioUrl || null,
+        glow_primary: track.glowPrimary || null,
+        glow_secondary: track.glowSecondary || null,
+        lyrics: track.lyrics || null,
+        is_custom: true,
+        uploaded_by: userId || null,
+      },
+    ])
+
+    if (error) {
+      console.warn('⚠️ [Supabase Song Insert Notice]:', error.message)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('Error inserting song to Supabase:', err)
+    return false
+  }
+}
+
+/**
+ * Ambil seluruh lagu kustom dari tabel public.songs (terbaru dulu).
+ * Mengembalikan [] jika tabel belum ada / demo mode.
+ */
+export const fetchSongs = async (): Promise<Track[]> => {
+  if (USE_DEMO_AUTH) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('songs')
+      .select('*')
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      console.warn('⚠️ [Supabase Songs Fetch Notice]:', error.message)
+      return []
+    }
+    if (!data) return []
+
+    return data.map(row => ({
+      id: Number(row.id),
+      title: row.title || 'Untitled',
+      artist: row.artist || 'Unknown Artist',
+      album: row.album || 'Single',
+      duration: row.duration || 180,
+      mood: row.mood || 'Santai',
+      genre: row.genre || 'Pop',
+      cover: row.cover_url || '',
+      audioUrl: row.audio_url || undefined,
+      glowPrimary: row.glow_primary || undefined,
+      glowSecondary: row.glow_secondary || undefined,
+      lyrics: Array.isArray(row.lyrics) ? row.lyrics : undefined,
+      isCustom: true,
+    })) as Track[]
+  } catch (err) {
+    console.error('Error fetching songs from Supabase:', err)
+    return []
+  }
+}
+
+/**
+ * Hapus metadata lagu dari tabel songs + file Storage terkait (best-effort).
+ */
+export const deleteSong = async (track: Track): Promise<boolean> => {
+  if (USE_DEMO_AUTH) return false
+
+  try {
+    const paths = [track.audioUrl, track.cover]
+      .map(extractStoragePath)
+      .filter((p): p is string => Boolean(p))
+    if (paths.length > 0) {
+      await supabase.storage.from(SONGS_BUCKET).remove(paths)
+    }
+
+    const { error } = await supabase.from('songs').delete().eq('id', track.id)
+    if (error) {
+      console.warn('⚠️ [Supabase Song Delete Notice]:', error.message)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('Error deleting song from Supabase:', err)
+    return false
+  }
 }
 
