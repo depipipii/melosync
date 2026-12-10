@@ -557,13 +557,13 @@ export const uploadSongAsset = async (
 }
 
 /**
- * Simpan metadata lagu kustom ke tabel public.songs agar terlihat semua user.
+ * Simpan metadata lagu kustom ke tabel public.custom_songs agar terlihat semua user.
  */
 export const insertSong = async (track: Track, userId?: string): Promise<boolean> => {
   if (USE_DEMO_AUTH) return false
 
   try {
-    const { error } = await supabase.from('songs').insert([
+    const { error } = await supabase.from('custom_songs').insert([
       {
         id: track.id,
         title: track.title,
@@ -577,7 +577,6 @@ export const insertSong = async (track: Track, userId?: string): Promise<boolean
         glow_primary: track.glowPrimary || null,
         glow_secondary: track.glowSecondary || null,
         lyrics: track.lyrics || null,
-        is_custom: true,
         uploaded_by: userId || null,
       },
     ])
@@ -594,7 +593,7 @@ export const insertSong = async (track: Track, userId?: string): Promise<boolean
 }
 
 /**
- * Ambil seluruh lagu kustom dari tabel public.songs (terbaru dulu).
+ * Ambil seluruh lagu kustom dari tabel public.custom_songs (terbaru dulu).
  * Mengembalikan [] jika tabel belum ada / demo mode.
  */
 export const fetchSongs = async (): Promise<Track[]> => {
@@ -602,7 +601,7 @@ export const fetchSongs = async (): Promise<Track[]> => {
 
   try {
     const { data, error } = await supabase
-      .from('songs')
+      .from('custom_songs')
       .select('*')
       .order('created_at', { ascending: false })
 
@@ -634,7 +633,7 @@ export const fetchSongs = async (): Promise<Track[]> => {
 }
 
 /**
- * Hapus metadata lagu dari tabel songs + file Storage terkait (best-effort).
+ * Hapus metadata lagu dari tabel custom_songs + file Storage terkait (best-effort).
  */
 export const deleteSong = async (track: Track): Promise<boolean> => {
   if (USE_DEMO_AUTH) return false
@@ -647,7 +646,7 @@ export const deleteSong = async (track: Track): Promise<boolean> => {
       await supabase.storage.from(SONGS_BUCKET).remove(paths)
     }
 
-    const { error } = await supabase.from('songs').delete().eq('id', track.id)
+    const { error } = await supabase.from('custom_songs').delete().eq('id', track.id)
     if (error) {
       console.warn('⚠️ [Supabase Song Delete Notice]:', error.message)
       return false
