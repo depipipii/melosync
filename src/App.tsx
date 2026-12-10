@@ -20,6 +20,8 @@ import {
   deleteUserPlaylist,
   addTrackToUserPlaylist,
   removeTrackFromUserPlaylist,
+  fetchSongs,
+  deleteSong,
 } from './lib/supabase';
 import type { PlaylistRecord, DemoSession } from './lib/supabase';
 
@@ -248,6 +250,25 @@ export default function App() {
     return () => { isMounted = false; };
   }, [session?.user?.id]);
 
+  // Fetch katalog lagu kustom dari Supabase (fallback: localStorage)
+  useEffect(() => {
+    let isMounted = true;
+    const loadSongs = async () => {
+      try {
+        const dbSongs = await fetchSongs();
+        if (isMounted && dbSongs.length > 0) {
+          setTracks([...TRACKS, ...dbSongs]);
+          saveCustomTracks(dbSongs);
+        }
+      } catch (err) {
+        console.error('Error fetching songs from Supabase:', err);
+      }
+    };
+
+    loadSongs();
+    return () => { isMounted = false; };
+  }, []);
+
   const requireAuth = (reason: string = 'Masuk ke akun MeloSync kamu.') => {
     setAuthModalReason(reason);
     setIsAuthModalOpen(true);
@@ -344,6 +365,10 @@ export default function App() {
   }, []);
 
   const handleDeleteTrack = useCallback((trackId: number) => {
+    // Sinkron hapus ke Supabase (metadata + file Storage) bila lagu kustom
+    const target = tracks.find(t => t.id === trackId);
+    if (target?.isCustom) deleteSong(target);
+
     setTracks(prev => {
       const updated = prev.filter(t => t.id !== trackId);
       const customOnly = updated.filter(t => t.isCustom);
@@ -945,6 +970,7 @@ export default function App() {
                 currentTrackId={currentTrack.id}
                 isPlaying={isPlaying}
                 onLogoutAdmin={handleAdminLogout}
+                userId={session?.user?.id}
               />
             ) : (
               <AdminGate

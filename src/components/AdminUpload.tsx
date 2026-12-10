@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { MOODS, GENRES } from '../data/musicData';
 import type { Track, LyricLine } from '../data/musicData';
+import { uploadSongAsset, insertSong } from '../lib/supabase';
 
 interface AdminUploadProps {
   tracks: Track[];
@@ -14,6 +15,7 @@ interface AdminUploadProps {
   currentTrackId?: number;
   isPlaying?: boolean;
   onLogoutAdmin?: () => void;
+  userId?: string;
 }
 
 const GLOW_PRESETS = [
@@ -43,6 +45,7 @@ export default function AdminUpload({
   currentTrackId,
   isPlaying,
   onLogoutAdmin,
+  userId,
 }: AdminUploadProps) {
   // Form State
   const [title, setTitle] = useState('');
@@ -52,7 +55,9 @@ export default function AdminUpload({
   const [mood, setMood] = useState('Santai');
   const [durationStr, setDurationStr] = useState('180'); // in seconds or mm:ss
   const [coverUrl, setCoverUrl] = useState(RANDOM_COVERS[0]);
+  const [coverFileState, setCoverFileState] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState('');
+  const [audioFileState, setAudioFileState] = useState<File | null>(null);
   const [audioFileName, setAudioFileName] = useState('');
   const [lyricsText, setLyricsText] = useState('');
   const [glowPresetIdx, setGlowPresetIdx] = useState(0);
@@ -83,6 +88,7 @@ export default function AdminUpload({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setAudioFileState(file);
     setAudioFileName(file.name);
     // If user hasn't typed title, try using file name without extension
     if (!title) {
@@ -107,6 +113,7 @@ export default function AdminUpload({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setCoverFileState(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -179,7 +186,7 @@ export default function AdminUpload({
   };
 
   // Handle Form Submit
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -206,6 +213,20 @@ export default function AdminUpload({
     setIsSubmitting(true);
 
     try {
+      /* Unggah file ke Supabase Storage agar lagu bisa diakses semua pengguna.
+         Bila gagal (mis. demo mode), fallback ke URL lokal yang sudah ada. */
+      let finalAudioUrl = audioUrl;
+      if (audioFileState) {
+        const uploaded = await uploadSongAsset(audioFileState, 'audio');
+        if (uploaded) finalAudioUrl = uploaded;
+      }
+
+      let finalCoverUrl = coverUrl;
+      if (coverFileState) {
+        const uploadedCover = await uploadSongAsset(coverFileState, 'covers');
+        if (uploadedCover) finalCoverUrl = uploadedCover;
+      }
+
       const selectedGlow = GLOW_PRESETS[glowPresetIdx];
       const newTrack: Track = {
         id: Date.now(),
@@ -215,8 +236,8 @@ export default function AdminUpload({
         genre: genre.trim() || 'Pop',
         mood: mood.trim() || 'Santai',
         duration: parsedDuration,
-        cover: coverUrl.trim() || RANDOM_COVERS[0],
-        audioUrl: audioUrl || undefined,
+        cover: finalCoverUrl.trim() || RANDOM_COVERS[0],
+        audioUrl: finalAudioUrl || undefined,
         glowPrimary: selectedGlow.primary,
         glowSecondary: selectedGlow.secondary,
         lyrics: parseLyrics(lyricsText, parsedDuration),
@@ -225,7 +246,14 @@ export default function AdminUpload({
 
       onAddTrack(newTrack);
 
-      setSuccessMessage(`Lagu "${newTrack.title}" berhasil diunggah! Sekarang pengguna dapat mendengarkannya dan memasukkannya ke playlist.`);
+      /* Simpan metadata ke tabel songs agar muncul di semua perangkat */
+      const savedToCloud = await insertSong(newTrack, userId);
+
+      setSuccessMessage(
+        savedToCloud
+          ? `Lagu "${newTrack.title}" berhasil diunggah & tersinkron ke server.`
+          : `Lagu "${newTrack.title}" tersimpan lokal. Peringatan: gagal sinkron ke server, periksa koneksi/policy Supabase.`
+      );
 
       // Reset form fields
       setTitle('');
@@ -233,6 +261,8 @@ export default function AdminUpload({
       setAlbum('');
       setAudioUrl('');
       setAudioFileName('');
+      setAudioFileState(null);
+      setCoverFileState(null);
       setLyricsText('');
       setDurationStr('180');
       handleRandomizeCover();
