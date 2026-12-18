@@ -50,7 +50,7 @@ export default function PlayerBar({
   toggleFullscreen
 }: PlayerBarProps) {
   return (
-    <div className="fixed bottom-[74px] md:bottom-6 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[95%] max-w-[1500px] h-16 md:h-24 bg-white/80 dark:bg-slate-900/60 backdrop-blur-3xl border border-slate-200 dark:border-white/10 rounded-2xl md:rounded-[2rem] flex items-center justify-between px-3 md:px-6 shadow-[0_15px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_15px_40px_rgba(0,0,0,0.6)] z-50 transition-all duration-300">
+    <div className="fixed bottom-[74px] md:bottom-6 left-3 right-3 md:left-[17.5rem] md:right-6 md:max-w-none h-16 md:h-24 bg-white/80 dark:bg-slate-900/60 backdrop-blur-3xl border border-slate-200 dark:border-white/10 rounded-2xl md:rounded-[2rem] flex items-center justify-between px-3 md:px-6 shadow-[0_15px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_15px_40px_rgba(0,0,0,0.6)] z-50 transition-all duration-300">
       {/* Mobile Micro Progress Line (Pinned to bottom of mini-player) */}
       <div
         className="absolute bottom-0 left-0 right-0 h-1 bg-slate-200 dark:bg-white/10 rounded-b-2xl overflow-hidden md:hidden cursor-pointer"
