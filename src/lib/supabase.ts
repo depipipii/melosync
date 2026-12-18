@@ -593,6 +593,42 @@ export const insertSong = async (track: Track, userId?: string): Promise<boolean
 }
 
 /**
+ * Perbarui metadata lagu kustom di tabel public.custom_songs berdasarkan id.
+ * Dipakai fitur Edit di halaman Admin.
+ */
+export const updateSong = async (track: Track): Promise<boolean> => {
+  if (USE_DEMO_AUTH) return false
+
+  try {
+    const { error } = await supabase
+      .from('custom_songs')
+      .update({
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        duration: track.duration,
+        mood: track.mood,
+        genre: track.genre,
+        cover_url: track.cover,
+        audio_url: track.audioUrl || null,
+        glow_primary: track.glowPrimary || null,
+        glow_secondary: track.glowSecondary || null,
+        lyrics: track.lyrics || null,
+      })
+      .eq('id', track.id)
+
+    if (error) {
+      console.warn('⚠️ [Supabase Song Update Notice]:', error.message)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('Error updating song in Supabase:', err)
+    return false
+  }
+}
+
+/**
  * Ambil seluruh lagu kustom dari tabel public.custom_songs (terbaru dulu).
  * Mengembalikan [] jika tabel belum ada / demo mode.
  */
