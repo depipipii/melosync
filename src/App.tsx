@@ -86,10 +86,10 @@ export default function App() {
     const custom = getCustomTracks();
     return [...TRACKS, ...custom];
   });
-  const [currentTrack, setCurrentTrack] = useState<Track>(() => {
+  const [currentTrack, setCurrentTrack] = useState<Track | null>(() => {
     const custom = getCustomTracks();
     const list = [...TRACKS, ...custom];
-    return list[0] || TRACKS[0];
+    return list[0] ?? null;
   });
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -364,6 +364,16 @@ export default function App() {
     showToast(`Lagu "${newTrack.title}" berhasil diunggah!`);
   }, []);
 
+  const handleUpdateTrack = useCallback((updatedTrack: Track) => {
+    setTracks(prev => {
+      const updated = prev.map(t => (t.id === updatedTrack.id ? updatedTrack : t));
+      saveCustomTracks(updated.filter(t => t.isCustom));
+      return updated;
+    });
+    setCurrentTrack(prev => (prev && prev.id === updatedTrack.id ? updatedTrack : prev));
+    showToast(`Perubahan lagu "${updatedTrack.title}" berhasil disimpan!`);
+  }, []);
+
   const handleDeleteTrack = useCallback((trackId: number) => {
     // Sinkron hapus ke Supabase (metadata + file Storage) bila lagu kustom
     const target = tracks.find(t => t.id === trackId);
@@ -375,18 +385,23 @@ export default function App() {
       saveCustomTracks(customOnly);
       return updated;
     });
-    if (currentTrack.id === trackId) {
-      setCurrentTrack(tracks[0] || TRACKS[0]);
+    if (currentTrack?.id === trackId) {
+      setCurrentTrack(tracks.find(t => t.id !== trackId) ?? null);
       setIsPlaying(false);
       setProgress(0);
     }
     showToast('Lagu berhasil dihapus dari katalog');
-  }, [currentTrack.id, tracks]);
+  }, [currentTrack?.id, tracks]);
 
   // Real Audio playback sync
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+
+    if (!currentTrack) {
+      audio.pause();
+      return;
+    }
 
     if (currentTrack.audioUrl) {
       if (audio.src !== currentTrack.audioUrl) {
@@ -405,16 +420,18 @@ export default function App() {
   }, [currentTrack, isPlaying, volume]);
 
   const handleNext = useCallback(() => {
+    if (tracks.length === 0) return;
+
     if (repeatMode === 'one') {
       setProgress(0);
-      if (audioRef.current && currentTrack.audioUrl) {
+      if (audioRef.current && currentTrack?.audioUrl) {
         audioRef.current.currentTime = 0;
       }
       setIsPlaying(true);
       return;
     }
 
-    const currentIndex = tracks.findIndex(t => t.id === currentTrack.id);
+    const currentIndex = tracks.findIndex(t => t.id === currentTrack?.id);
     let nextIndex;
 
     if (isShuffle) {
@@ -436,7 +453,7 @@ export default function App() {
       }
     }
 
-    const nextTrack = tracks[nextIndex] || TRACKS[0];
+    const nextTrack = tracks[nextIndex];
     setCurrentTrack(nextTrack);
     setProgress(0);
     setIsPlaying(true);
@@ -444,13 +461,15 @@ export default function App() {
   }, [currentTrack, recordPlay, isShuffle, repeatMode, tracks]);
 
   const handlePrev = useCallback(() => {
+    if (tracks.length === 0) return;
+
     if (progress > 5) {
       setProgress(0);
-      if (audioRef.current && currentTrack.audioUrl) {
+      if (audioRef.current && currentTrack?.audioUrl) {
         audioRef.current.currentTime = 0;
       }
     } else {
-      const currentIndex = tracks.findIndex(t => t.id === currentTrack.id);
+      const currentIndex = tracks.findIndex(t => t.id === currentTrack?.id);
       let prevIndex;
 
       if (isShuffle) {
@@ -463,7 +482,7 @@ export default function App() {
         prevIndex = (currentIndex - 1 + tracks.length) % tracks.length;
       }
 
-      const prevTrack = tracks[prevIndex] || TRACKS[0];
+      const prevTrack = tracks[prevIndex];
       setCurrentTrack(prevTrack);
       setProgress(0);
       setIsPlaying(true);
@@ -473,6 +492,7 @@ export default function App() {
 
   // Playback simulation & Listening Time Tracking
   useEffect(() => {
+    if (!currentTrack) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     if (isPlaying) {
       timer = setInterval(() => {
@@ -505,9 +525,10 @@ export default function App() {
     };
   }, [isPlaying, currentTrack, handleNext, syncListeningTime]);
 
-  const handleTrackSelect = (track: Track) => {
+  const handleTrackSelect = (track?: Track) => {
+    if (!track) return;
     setHasStartedPlaying(true);
-    if (currentTrack.id === track.id) {
+    if (currentTrack?.id === track.id) {
       handlePlayPause();
     } else {
       setCurrentTrack(track);
@@ -521,7 +542,7 @@ export default function App() {
   };
 
   const getActiveLyricIndex = () => {
-    if (!currentTrack.lyrics) return -1;
+    if (!currentTrack?.lyrics) return -1;
     let activeIdx = -1;
     for (let i = 0; i < currentTrack.lyrics.length; i++) {
       if (progress >= currentTrack.lyrics[i].time) activeIdx = i;
@@ -647,6 +668,11 @@ export default function App() {
     ).values()
   );
 
+  // Discover: Trending Artists diambil dari artis unik katalog lagu nyata
+  const trendingArtists = Array.from(
+    new Map(tracks.map(t => [t.artist, t])).values()
+  ).slice(0, 12);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center">
@@ -662,8 +688,8 @@ export default function App() {
     <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-200 font-sans flex overflow-hidden selection:bg-violet-500/30 transition-colors duration-500">
       {/* Dynamic Ambient Glow Background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <div className={`absolute -top-1/4 -left-1/4 w-[70vw] h-[70vw] rounded-full blur-[120px] mix-blend-screen opacity-50 dark:opacity-50 opacity-20 transition-colors duration-1000 ease-in-out ${currentTrack.glowPrimary}`} />
-        <div className={`absolute -bottom-1/4 -right-1/4 w-[60vw] h-[60vw] rounded-full blur-[150px] mix-blend-screen opacity-40 dark:opacity-40 opacity-15 transition-colors duration-1000 ease-in-out ${currentTrack.glowSecondary}`} />
+        <div className={`absolute -top-1/4 -left-1/4 w-[70vw] h-[70vw] rounded-full blur-[120px] mix-blend-screen opacity-50 dark:opacity-50 opacity-20 transition-colors duration-1000 ease-in-out ${currentTrack?.glowPrimary}`} />
+        <div className={`absolute -bottom-1/4 -right-1/4 w-[60vw] h-[60vw] rounded-full blur-[150px] mix-blend-screen opacity-40 dark:opacity-40 opacity-15 transition-colors duration-1000 ease-in-out ${currentTrack?.glowSecondary}`} />
       </div>
 
       {/* Sidebar Component */}
@@ -750,7 +776,7 @@ export default function App() {
               className="flex-1 flex flex-col items-center py-10 px-4 h-[60vh] overflow-y-auto scrollbar-hide"
             >
               <div className="max-w-3xl space-y-10 pb-60 w-full flex flex-col items-center">
-                {currentTrack.lyrics?.map((line, idx) => {
+                {currentTrack?.lyrics?.map((line, idx) => {
                   const isActive = idx === activeLyricIndex;
                   const isPassed = idx < activeLyricIndex;
                   return (
@@ -799,7 +825,7 @@ export default function App() {
 
                 <div className="space-y-1">
                   {filteredTracks.map((track, idx) => {
-                    const isCurrent = currentTrack.id === track.id;
+                    const isCurrent = currentTrack?.id === track.id;
                     return (
                       <div
                         key={track.id}
@@ -866,14 +892,18 @@ export default function App() {
                     );
                   })}
                   {filteredTracks.length === 0 && (
-                    <div className="text-center py-20 text-slate-500">No tracks found.</div>
+                    <div className="text-center py-20 text-slate-500">
+                      {tracks.length === 0
+                        ? 'Belum ada lagu di katalog. Unggah lagu pertama lewat menu Admin.'
+                        : 'Tidak ada lagu yang cocok dengan pencarian.'}
+                    </div>
                   )}
                 </div>
               </section>
             </div>
           ) : activeTab === 'Discover' ? (
             <div className="animate-in fade-in duration-700 space-y-12">
-              <div onClick={() => handleTrackSelect(tracks[0] || TRACKS[0])} className="w-full h-64 md:h-80 rounded-[2rem] overflow-hidden relative shadow-2xl group cursor-pointer border border-slate-200 dark:border-white/10">
+              <div onClick={() => handleTrackSelect(tracks[0])} className="w-full h-64 md:h-80 rounded-[2rem] overflow-hidden relative shadow-2xl group cursor-pointer border border-slate-200 dark:border-white/10">
                 <img src="https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?auto=format&fit=crop&w=1200&q=80" alt="Global Top 50" className="w-full h-full object-cover group-hover:scale-105 group-hover:blur-[2px] transition-all duration-700" />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent dark:from-slate-950 dark:via-slate-950/40 dark:to-transparent flex flex-col justify-end p-8">
                   <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-500 scale-75 group-hover:scale-100 border border-white/30 shadow-[0_0_30px_rgba(255,255,255,0.3)]">
@@ -892,37 +922,31 @@ export default function App() {
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
                   {GENRES.map(genre => (
-                    <div key={genre.id} onClick={() => handleTrackSelect(tracks[(genre.id - 1) % tracks.length] || TRACKS[0])} className={`h-32 md:h-40 rounded-3xl bg-gradient-to-br ${genre.gradient} p-4 md:p-6 relative overflow-hidden shadow-lg hover:shadow-2xl hover:-translate-y-1 transition-all cursor-pointer group border border-white/10`}>
+                    <div key={genre.id} onClick={() => handleTrackSelect(tracks[(genre.id - 1) % tracks.length])} className={`h-32 md:h-40 rounded-3xl bg-gradient-to-br ${genre.gradient} p-4 md:p-6 relative overflow-hidden shadow-lg hover:shadow-2xl hover:-translate-y-1 transition-all cursor-pointer group border border-white/10`}>
                       <h4 className="text-lg md:text-xl font-bold text-white drop-shadow-md relative z-10 w-2/3 leading-tight">{genre.name}</h4>
-                      <img src={genre.image} alt={genre.name} className="absolute -bottom-2 -right-4 w-24 h-24 md:w-32 md:h-32 object-cover rounded-xl shadow-[0_8px_20px_rgba(0,0,0,0.5)] rotate-[25deg] group-hover:rotate-[15deg] group-hover:scale-110 transition-all duration-500" />
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div>
-                <h3 className="text-2xl font-light text-slate-900 dark:text-white tracking-tight mb-6">Trending Artists</h3>
-                <div className="flex gap-6 overflow-x-auto pb-6 scrollbar-hide snap-x">
-                  {[
-                    { id: 1, name: "Elegy", image: "https://images.unsplash.com/photo-1516280440502-61f00a98f5b4?auto=format&fit=crop&w=300&q=80" },
-                    { id: 2, name: "The Ethereal", image: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=300&q=80" },
-                    { id: 3, name: "CyberSynth", image: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&w=300&q=80" },
-                    { id: 4, name: "Aura", image: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80" },
-                    { id: 5, name: "Melo", image: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=300&q=80" },
-                    { id: 6, name: "Stellar", image: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=300&q=80" }
-                  ].map((artist) => (
-                    <div key={artist.id} onClick={() => handleTrackSelect(tracks[(artist.id - 1) % tracks.length] || TRACKS[0])} className="flex flex-col items-center gap-3 snap-start group cursor-pointer">
-                      <div className="w-28 h-28 md:w-36 md:h-36 rounded-full overflow-hidden relative shadow-lg border-2 border-transparent group-hover:border-violet-600 dark:group-hover:border-violet-500 transition-colors p-1">
-                        <img src={artist.image} alt={artist.name} className="w-full h-full object-cover rounded-full group-hover:scale-105 transition-transform duration-500" />
-                        <div className="absolute inset-1 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-[2px]">
-                          <Play className="w-8 h-8 text-white fill-current ml-1" />
+              {trendingArtists.length > 0 && (
+                <div>
+                  <h3 className="text-2xl font-light text-slate-900 dark:text-white tracking-tight mb-6">Trending Artists</h3>
+                  <div className="flex gap-6 overflow-x-auto pb-6 scrollbar-hide snap-x">
+                    {trendingArtists.map((artistTrack) => (
+                      <div key={artistTrack.artist} onClick={() => handleTrackSelect(artistTrack)} className="flex flex-col items-center gap-3 snap-start group cursor-pointer">
+                        <div className="w-28 h-28 md:w-36 md:h-36 rounded-full overflow-hidden relative shadow-lg border-2 border-transparent group-hover:border-violet-600 dark:group-hover:border-violet-500 transition-colors p-1">
+                          <img src={artistTrack.cover} alt={artistTrack.artist} className="w-full h-full object-cover rounded-full group-hover:scale-105 transition-transform duration-500" />
+                          <div className="absolute inset-1 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-[2px]">
+                            <Play className="w-8 h-8 text-white fill-current ml-1" />
+                          </div>
                         </div>
+                        <span className="text-slate-900 dark:text-white font-medium group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors">{artistTrack.artist}</span>
                       </div>
-                      <span className="text-slate-900 dark:text-white font-medium group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors">{artist.name}</span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           ) : activeTab === 'Profile' ? (
             session ? (
@@ -965,9 +989,10 @@ export default function App() {
               <AdminUpload
                 tracks={tracks}
                 onAddTrack={handleAddTrack}
+                onUpdateTrack={handleUpdateTrack}
                 onDeleteTrack={handleDeleteTrack}
                 onPlayTrack={handleTrackSelect}
-                currentTrackId={currentTrack.id}
+                currentTrackId={currentTrack?.id}
                 isPlaying={isPlaying}
                 onLogoutAdmin={handleAdminLogout}
                 userId={session?.user?.id}
@@ -1062,7 +1087,7 @@ export default function App() {
                         }
 
                         return favTracks.map((track, idx) => {
-                          const isCurrent = currentTrack.id === track.id;
+                          const isCurrent = currentTrack?.id === track.id;
                           return (
                             <div
                               key={track.id}
@@ -1205,7 +1230,7 @@ export default function App() {
                             );
                           }
                           return pTracks.map((track, idx) => {
-                            const isCurrent = currentTrack.id === track.id;
+                            const isCurrent = currentTrack?.id === track.id;
                             return (
                               <div
                                 key={track.id}
@@ -1708,7 +1733,7 @@ export default function App() {
       </main>
 
       {/* Persistent Floating Bottom Player */}
-      {hasStartedPlaying && (
+      {hasStartedPlaying && currentTrack && (
         <PlayerBar
           currentTrack={currentTrack}
           isPlaying={isPlaying}

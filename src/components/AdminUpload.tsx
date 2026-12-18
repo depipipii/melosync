@@ -1,15 +1,17 @@
 import { useState, useRef } from 'react';
 import {
   UploadCloud, Music, Image as ImageIcon, Sparkles, Trash2, Play, Pause,
-  Check, RefreshCw, FileAudio, AlertCircle, Plus, Search, Disc, Clock, Lock
+  Check, RefreshCw, FileAudio, AlertCircle, Plus, Search, Disc, Clock, Lock,
+  Pencil, X
 } from 'lucide-react';
 import { MOODS, GENRES } from '../data/musicData';
 import type { Track, LyricLine } from '../data/musicData';
-import { uploadSongAsset, insertSong } from '../lib/supabase';
+import { uploadSongAsset, insertSong, updateSong } from '../lib/supabase';
 
 interface AdminUploadProps {
   tracks: Track[];
   onAddTrack: (track: Track) => void;
+  onUpdateTrack: (track: Track) => void;
   onDeleteTrack: (trackId: number) => void;
   onPlayTrack: (track: Track) => void;
   currentTrackId?: number;
@@ -40,6 +42,7 @@ const RANDOM_COVERS = [
 export default function AdminUpload({
   tracks,
   onAddTrack,
+  onUpdateTrack,
   onDeleteTrack,
   onPlayTrack,
   currentTrackId,
@@ -69,6 +72,7 @@ export default function AdminUpload({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editingTrackId, setEditingTrackId] = useState<number | null>(null);
 
   // Audio Preview ref in form
   const [isPreviewAudioPlaying, setIsPreviewAudioPlaying] = useState(false);
@@ -185,6 +189,53 @@ export default function AdminUpload({
     return parsed.sort((a, b) => a.time - b.time);
   };
 
+  // Reset seluruh field formulir dan keluar dari mode edit
+  const resetForm = () => {
+    setTitle('');
+    setArtist('');
+    setAlbum('');
+    setAudioUrl('');
+    setAudioFileName('');
+    setAudioFileState(null);
+    setCoverFileState(null);
+    setLyricsText('');
+    setDurationStr('180');
+    setEditingTrackId(null);
+    handleRandomizeCover();
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  // Muat data lagu yang dipilih ke formulir untuk diedit
+  const handleStartEdit = (track: Track) => {
+    setEditingTrackId(track.id);
+    setTitle(track.title);
+    setArtist(track.artist);
+    setAlbum(track.album);
+    setGenre(track.genre);
+    setMood(track.mood);
+    setDurationStr(track.duration.toString());
+    setCoverUrl(track.cover);
+    setAudioUrl(track.audioUrl || '');
+    setAudioFileName('');
+    setAudioFileState(null);
+    setCoverFileState(null);
+    setLyricsText(
+      track.lyrics
+        ? track.lyrics.map(line => `[${formatSeconds(line.time)}] ${line.text}`).join('\n')
+        : ''
+    );
+    const glowIdx = GLOW_PRESETS.findIndex(
+      p => p.primary === track.glowPrimary && p.secondary === track.glowSecondary
+    );
+    setGlowPresetIdx(glowIdx >= 0 ? glowIdx : 0);
+    setSuccessMessage(null);
+    setErrorMessage(null);
+    setActiveTab('upload');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
   // Handle Form Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,9 +278,10 @@ export default function AdminUpload({
         if (uploadedCover) finalCoverUrl = uploadedCover;
       }
 
+      const isEditing = editingTrackId !== null;
       const selectedGlow = GLOW_PRESETS[glowPresetIdx];
       const newTrack: Track = {
-        id: Date.now(),
+        id: editingTrackId ?? Date.now(),
         title: title.trim(),
         artist: artist.trim(),
         album: album.trim() || 'Single',
@@ -244,31 +296,28 @@ export default function AdminUpload({
         isCustom: true,
       };
 
-      onAddTrack(newTrack);
-
-      /* Simpan metadata ke tabel songs agar muncul di semua perangkat */
-      const savedToCloud = await insertSong(newTrack, userId);
-
-      setSuccessMessage(
-        savedToCloud
-          ? `Lagu "${newTrack.title}" berhasil diunggah & tersinkron ke server.`
-          : `Lagu "${newTrack.title}" tersimpan lokal. Peringatan: gagal sinkron ke server, periksa koneksi/policy Supabase.`
-      );
+      if (isEditing) {
+        /* Mode edit: perbarui lagu di state lokal lalu sinkron ke tabel custom_songs */
+        onUpdateTrack(newTrack);
+        const savedToCloud = await updateSong(newTrack);
+        setSuccessMessage(
+          savedToCloud
+            ? `Perubahan lagu "${newTrack.title}" berhasil disimpan & tersinkron ke server.`
+            : `Perubahan lagu "${newTrack.title}" tersimpan lokal. Peringatan: gagal sinkron ke server, periksa koneksi/policy Supabase.`
+        );
+      } else {
+        /* Mode unggah baru: tambah ke state lokal lalu simpan metadata ke tabel custom_songs */
+        onAddTrack(newTrack);
+        const savedToCloud = await insertSong(newTrack, userId);
+        setSuccessMessage(
+          savedToCloud
+            ? `Lagu "${newTrack.title}" berhasil diunggah & tersinkron ke server.`
+            : `Lagu "${newTrack.title}" tersimpan lokal. Peringatan: gagal sinkron ke server, periksa koneksi/policy Supabase.`
+        );
+      }
 
       // Reset form fields
-      setTitle('');
-      setArtist('');
-      setAlbum('');
-      setAudioUrl('');
-      setAudioFileName('');
-      setAudioFileState(null);
-      setCoverFileState(null);
-      setLyricsText('');
-      setDurationStr('180');
-      handleRandomizeCover();
-
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      if (imageInputRef.current) imageInputRef.current.value = '';
+      resetForm();
 
       // Auto switch to catalog view after a moment
       setTimeout(() => {
@@ -365,6 +414,21 @@ export default function AdminUpload({
       </div>
 
       {/* Alerts */}
+      {editingTrackId !== null && activeTab === 'upload' && (
+        <div className="p-4 rounded-2xl bg-violet-500/10 border border-violet-500/30 text-violet-600 dark:text-violet-400 flex items-center justify-between gap-3 animate-in slide-in-from-top-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <Pencil className="w-5 h-5 shrink-0" />
+            <p className="text-sm font-medium truncate">Mode edit: mengubah lagu "{title || 'Tanpa judul'}"</p>
+          </div>
+          <button
+            type="button"
+            onClick={resetForm}
+            className="inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" /> Batal
+          </button>
+        </div>
+      )}
       {successMessage && (
         <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center gap-3 animate-in slide-in-from-top-2">
           <Check className="w-5 h-5 shrink-0" />
@@ -675,25 +739,20 @@ export default function AdminUpload({
                 disabled={isSubmitting}
                 className="w-full bg-gradient-to-r from-violet-600 via-indigo-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-2 shadow-xl shadow-violet-900/30 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
               >
-                <Plus className="w-5 h-5" />
-                {isSubmitting ? 'Menyimpan Lagu...' : 'Unggah & Publikasikan Lagu'}
+                {editingTrackId !== null ? <Pencil className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+                {isSubmitting
+                  ? 'Menyimpan...'
+                  : editingTrackId !== null
+                    ? 'Simpan Perubahan'
+                    : 'Unggah & Publikasikan Lagu'}
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setTitle('');
-                  setArtist('');
-                  setAlbum('');
-                  setAudioUrl('');
-                  setAudioFileName('');
-                  setLyricsText('');
-                  setDurationStr('180');
-                  handleRandomizeCover();
-                }}
+                onClick={resetForm}
                 className="w-full py-3 rounded-2xl border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 text-xs font-semibold transition-all cursor-pointer"
               >
-                Reset Formulir
+                {editingTrackId !== null ? 'Batal Edit' : 'Reset Formulir'}
               </button>
             </div>
           </div>
@@ -825,18 +884,28 @@ export default function AdminUpload({
                               {isCurrent && isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
                             </button>
                             {track.isCustom && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (confirm(`Yakin ingin menghapus lagu "${track.title}" dari katalog?`)) {
-                                    onDeleteTrack(track.id);
-                                  }
-                                }}
-                                className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                                title="Hapus Lagu"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(track)}
+                                  className="p-2 rounded-xl text-violet-500 hover:bg-violet-500/10 transition-colors cursor-pointer"
+                                  title="Edit Lagu"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (confirm(`Yakin ingin menghapus lagu "${track.title}" dari katalog?`)) {
+                                      onDeleteTrack(track.id);
+                                    }
+                                  }}
+                                  className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                  title="Hapus Lagu"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
